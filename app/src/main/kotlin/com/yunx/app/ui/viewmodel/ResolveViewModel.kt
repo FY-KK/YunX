@@ -2225,73 +2225,122 @@ class ResolveViewModel(
             downloadError = null
             isFetchingDownloadLink = true
             try {
-                val s = session
-                if (s == null) {
-                    downloadError = AppStrings.get(R.string.rs_resolve_first)
-                    return@launch
-                }
-                val credential = currentCredential().orEmpty()
-                val link: DownloadLink
-                val effectiveCredential: String
-                if (credential.isBlank()) {
-                    // 游客态：与 fetchDownloadLink 一致，仅夸克/UC/光鸭/蓝奏支持匿名取链，其余平台必须登录
-                    if (!supportsGuestDownload()) {
-                        downloadError = AppStrings.get(R.string.rs_login_required_download, platformName())
-                        return@launch
+                val fetched = fetchPreviewLink(file) ?: return@launch
+                val (link, headers) = fetched
+                when {
+                    kind == PreviewKind.TEXT -> {
+                        // 文本按文本读取（Markdown 是否渲染由预览页决定）；url 用直链即可
+                        PreviewLauncher.openText(
+                            url = link.downloadUrl,
+                            fileName = file.fname,
+                            headers = headers,
+                            title = title
+                        )
                     }
-                    link = currentRepo().getGuestShareDownloadLink(s, file).getOrElse {
-                        downloadError = it.message ?: AppStrings.get(R.string.rs_download_link_failed)
-                        return@launch
+                    kind == PreviewKind.VIDEO -> {
+                        // 连播：同文件夹视频按文件名自然序排成列表，从当前这一集开始，
+                        // 播完自动下一集；直链按集现取（带签名有时效，不能提前全取）
+                        val siblings = (uiState as? ResolveUiState.Detail)?.files.orEmpty()
+                            .filter { PreviewTypes.kindOf(it.fname) == PreviewKind.VIDEO }
+                            .sortedWith(compareBy(NaturalNameComparator) { it.fname })
+                        val playlist = if (siblings.any { it.fid == file.fid }) siblings else listOf(file)
+                        PreviewLauncher.openMedia(
+                            items = listOf(
+                                PreviewMedia(
+                                    url = link.downloadUrl,
+                                    kind = kind,
+                                    title = title,
+                                    headers = headers,
+                                    isHls = link.isHls
+                                )
+                            ),
+                            startIndex = playlist.indexOfFirst { it.fid == file.fid }.coerceAtLeast(0),
+                            title = title,
+                            episodes = playlist.map { it.fname },
+                            episodeFetcher = { index ->
+                                playlist.getOrNull(index)?.let { episode ->
+                                    fetchPreviewLink(episode)?.let { (episodeLink, episodeHeaders) ->
+                                        PreviewMedia(
+                                            url = episodeLink.downloadUrl,
+                                            kind = PreviewKind.VIDEO,
+                                            title = episode.fname,
+                                            headers = episodeHeaders,
+                                            isHls = episodeLink.isHls
+                                        )
+                                    }
+                                }
+                            }
+                        )
                     }
-                    // 游客链路只有一个身份：请求头走「游客态 Cookie」分支（guestCookie 非空）
-                    effectiveCredential = ""
-                } else {
-                    // 夸克/UC 共用 __puus：取链前确保新鲜（直链签名绑定取链时刻的 Cookie），与 fetchDownloadLink 一致
-                    val quarkCred = when (currentPlatform) {
-                        SharePlatform.QUARK -> accountRepository.getFreshCookie() ?: credential
-                        SharePlatform.UC -> ucAccountRepository.getFreshCookie() ?: credential
-                        else -> credential
+                    else -> {
+                        PreviewLauncher.openMedia(
+                            items = listOf(
+                                PreviewMedia(
+                                    url = link.downloadUrl,
+                                    kind = kind,
+                                    title = title,
+                                    headers = headers,
+                                    isHls = link.isHls
+                                )
+                            ),
+                            title = title
+                        )
                     }
-                    link = resolveShareLink(currentRepo(), s, file, quarkCred).getOrElse {
-                        downloadError = it.message ?: AppStrings.get(R.string.rs_download_link_failed)
-                        return@launch
-                    }
-                    effectiveCredential = effectiveDownloadCredential(credential)
-                }
-                // 与下载完全同一份请求头：预览页的图片加载器/播放器都要用它，否则平台 403
-                val headers = buildDownloadHeaders(
-                    platform = currentPlatform,
-                    credential = credential,
-                    effectiveCredential = effectiveCredential,
-                    link = link,
-                    guestCookie = link.guestCookie
-                )
-                if (kind == PreviewKind.TEXT) {
-                    // 文本按文本读取（Markdown 是否渲染由预览页决定）；url 用直链即可
-                    PreviewLauncher.openText(
-                        url = link.downloadUrl,
-                        fileName = file.fname,
-                        headers = headers,
-                        title = title
-                    )
-                } else {
-                    PreviewLauncher.openMedia(
-                        items = listOf(
-                            PreviewMedia(
-                                url = link.downloadUrl,
-                                kind = kind,
-                                title = title,
-                                headers = headers,
-                                isHls = link.isHls
-                            )
-                        ),
-                        title = title
-                    )
                 }
             } finally {
                 isFetchingDownloadLink = false
             }
         }
+    }
+
+    /**
+     * 预览取链：与 [fetchDownloadLink] 同一套分支（游客/登录、免转存优先），
+     * 返回直链 + 与下载完全同一份请求头；失败写 [downloadError] 并返回 null。
+     * 连播切集也走这里按集现取。
+     */
+    private suspend fun fetchPreviewLink(file: ShareFile): Pair<DownloadLink, Map<String, String>>? {
+        val s = session
+        if (s == null) {
+            downloadError = AppStrings.get(R.string.rs_resolve_first)
+            return null
+        }
+        val credential = currentCredential().orEmpty()
+        val link: DownloadLink
+        val effectiveCredential: String
+        if (credential.isBlank()) {
+            // 游客态：与 fetchDownloadLink 一致，仅夸克/UC/光鸭/蓝奏支持匿名取链，其余平台必须登录
+            if (!supportsGuestDownload()) {
+                downloadError = AppStrings.get(R.string.rs_login_required_download, platformName())
+                return null
+            }
+            link = currentRepo().getGuestShareDownloadLink(s, file).getOrElse {
+                downloadError = it.message ?: AppStrings.get(R.string.rs_download_link_failed)
+                return null
+            }
+            // 游客链路只有一个身份：请求头走「游客态 Cookie」分支（guestCookie 非空）
+            effectiveCredential = ""
+        } else {
+            // 夸克/UC 共用 __puus：取链前确保新鲜（直链签名绑定取链时刻的 Cookie），与 fetchDownloadLink 一致
+            val quarkCred = when (currentPlatform) {
+                SharePlatform.QUARK -> accountRepository.getFreshCookie() ?: credential
+                SharePlatform.UC -> ucAccountRepository.getFreshCookie() ?: credential
+                else -> credential
+            }
+            link = resolveShareLink(currentRepo(), s, file, quarkCred).getOrElse {
+                downloadError = it.message ?: AppStrings.get(R.string.rs_download_link_failed)
+                return null
+            }
+            effectiveCredential = effectiveDownloadCredential(credential)
+        }
+        // 与下载完全同一份请求头：预览页的图片加载器/播放器都要用它，否则平台 403
+        val headers = buildDownloadHeaders(
+            platform = currentPlatform,
+            credential = credential,
+            effectiveCredential = effectiveCredential,
+            link = link,
+            guestCookie = link.guestCookie
+        )
+        return link to headers
     }
 
     /**
@@ -2710,5 +2759,39 @@ class ResolveViewModel(
                 )
             }
         }
+    }
+}
+
+/**
+ * 文件名自然序：数字段按数值比（第2集 < 第10集），其余按不区分大小写的字典序。
+ * 连播顺序靠它，教学视频的集数命名基本都吃这一套。
+ */
+private object NaturalNameComparator : Comparator<String> {
+    override fun compare(a: String, b: String): Int {
+        var i = 0
+        var j = 0
+        while (i < a.length && j < b.length) {
+            val ca = a[i]
+            val cb = b[j]
+            if (ca.isDigit() && cb.isDigit()) {
+                var iEnd = i
+                while (iEnd < a.length && a[iEnd].isDigit()) iEnd++
+                var jEnd = j
+                while (jEnd < b.length && b[jEnd].isDigit()) jEnd++
+                val na = a.substring(i, iEnd).trimStart('0')
+                val nb = b.substring(j, jEnd).trimStart('0')
+                if (na.length != nb.length) return na.length - nb.length
+                val byDigits = na.compareTo(nb)
+                if (byDigits != 0) return byDigits
+                i = iEnd
+                j = jEnd
+            } else {
+                val byChar = ca.lowercaseChar().compareTo(cb.lowercaseChar())
+                if (byChar != 0) return byChar
+                i++
+                j++
+            }
+        }
+        return (a.length - i) - (b.length - j)
     }
 }
