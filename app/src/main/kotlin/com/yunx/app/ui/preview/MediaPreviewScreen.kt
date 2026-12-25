@@ -18,13 +18,18 @@
 
 package com.yunx.app.ui.preview
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,6 +57,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -86,7 +93,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import coil3.compose.AsyncImage
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
@@ -102,6 +113,7 @@ import com.yunx.app.ui.rememberGlobalSnackbarHostState
 import com.yunx.app.util.AppStrings
 import java.net.URI
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * 全屏在线预览页：图片 / 视频 / 音频 / 文本。
@@ -126,6 +138,33 @@ fun MediaPreviewScreen(
     BackHandler(onBack = onClose)
     // 视频点「全屏」时收起本页自己的顶栏，让画面占满整屏
     var immersive by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // 全屏 = 自动横屏 + 隐藏系统栏；退出全屏/关闭预览恢复竖屏与系统栏。
+    // 以前全屏只收顶栏，画面仍是竖屏中间一条，两边大黑边。
+    DisposableEffect(immersive) {
+        val activity = context.findActivity()
+        if (activity != null) {
+            val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            if (immersive) {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+        onDispose {
+            if (immersive) {
+                activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                activity?.let {
+                    WindowCompat.getInsetsController(it.window, it.window.decorView)
+                        .show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
     val title = remember(request) { previewTitle(request) }
     // 当前页下标：顶栏「下载」下的是**正在看的这一条**（翻页后跟着变）
     var currentPage by remember(request) { mutableStateOf(request.startIndex) }
@@ -135,7 +174,8 @@ fun MediaPreviewScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         // ★ 底色必须显式给 surface：不给的话叠加在其它页面之上时，深色模式下会露出系统的黑底
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = if (immersive) androidx.compose.ui.graphics.Color.Black
+        else MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             if (!immersive) {
@@ -176,12 +216,23 @@ fun MediaPreviewScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                // 全屏时不留 Scaffold 内边距，画面真正铺满整屏
+                .padding(if (immersive) PaddingValues(0.dp) else innerPadding)
+                .then(
+                    if (immersive) Modifier.background(androidx.compose.ui.graphics.Color.Black)
+                    else Modifier
+                )
         ) {
             when {
                 // 文本预览（仅网盘提供）：走 textUrl + textFileName
                 request.textUrl.isNotBlank() -> TextPreviewPane(
                     request = request,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // 连播（同文件夹视频，播完自动下一集，取链按集现取）
+                request.episodeFetcher != null && request.episodes.isNotEmpty() -> EpisodePlayerPane(
+                    request = request,
+                    onFullscreenChanged = { immersive = it },
                     modifier = Modifier.fillMaxSize()
                 )
                 // 媒体列表（图片可翻页；视频/音频逐条切换）
@@ -202,6 +253,96 @@ private fun previewTitle(request: PreviewRequest): String {
     val fromMedia = request.media.firstOrNull()?.title.orEmpty()
     return request.title.ifBlank { fromMedia.ifBlank { request.textFileName } }
         .ifBlank { AppStrings.get(R.string.rs_preview) }
+}
+
+
+/**
+ * 连播页：同文件夹视频按顺序播，播完自动切下一集，也可手动上下集。
+ *
+ * ★ 切集只换 [media] 不重建整页：全屏/横屏状态在上层 [MediaPreviewScreen]，
+ *   切集时不会退出全屏 —— 这正是连播要的。
+ * ★ 直链按集现取（[PreviewRequest.episodeFetcher]）：直链带签名有时效，
+ *   开播前把几十集全取好，播到后面早就过期了。
+ */
+@Composable
+private fun EpisodePlayerPane(
+    request: PreviewRequest,
+    onFullscreenChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var index by remember(request) { mutableStateOf(request.startIndex) }
+    var media by remember(request) { mutableStateOf(request.media.firstOrNull()) }
+    var loading by remember(request) { mutableStateOf(false) }
+
+    fun goTo(target: Int) {
+        if (loading || target !in request.episodes.indices || target == index) return
+        loading = true
+        scope.launch {
+            val fetched = runCatching { request.episodeFetcher?.invoke(target) }.getOrNull()
+            loading = false
+            if (fetched != null) {
+                index = target
+                media = fetched
+            } else {
+                SnackbarController.show("下一集取链失败，请稍后重试")
+            }
+        }
+    }
+
+    Box(modifier = modifier) {
+        val current = media
+        if (current != null) {
+            MediaPlayerPane(
+                media = current,
+                active = true,
+                onFullscreenChanged = onFullscreenChanged,
+                onEnded = { if (index + 1 < request.episodes.size) goTo(index + 1) },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (loading) {
+            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+        }
+        // 上下集 + 集数（底部，半透明底衬保证压在画面上也看得清）
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 64.dp),
+            shape = RoundedCornerShape(50),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
+                TextButton(onClick = { goTo(index - 1) }, enabled = index > 0 && !loading) {
+                    Text("上一集")
+                }
+                Text(
+                    text = "第 ${index + 1} / ${request.episodes.size} 集",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                TextButton(
+                    onClick = { goTo(index + 1) },
+                    enabled = index + 1 < request.episodes.size && !loading
+                ) {
+                    Text("下一集")
+                }
+            }
+        }
+    }
+}
+
+/** 从 Compose 的 Context 里找宿主 Activity（全屏横屏/系统栏要用） */
+private fun Context.findActivity(): Activity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return ctx as? Activity
 }
 
 // ---------------------------------------------------------------------------
@@ -405,6 +546,8 @@ internal fun MediaPlayerPane(
     active: Boolean,
     onFullscreenChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /** 自然播完回调（连播切下一集）；手动暂停/退出不触发 */
+    onEnded: (() -> Unit)? = null,
     /** 内联（结果页）用：不给全屏按钮 —— 全屏要宿主页面配合，内联场景没有对应 UI */
     allowFullscreen: Boolean = true
 ) {
@@ -413,6 +556,8 @@ internal fun MediaPlayerPane(
     val player = remember(context, media.url) { buildPlayer(context, media) }
     // 页面正在被切走时不要弹已经过期的错误提示
     val activeState = rememberUpdatedState(active)
+    val onEndedState = rememberUpdatedState(onEnded)
+    var fullscreen by remember(media.url) { mutableStateOf(false) }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -421,6 +566,12 @@ internal fun MediaPlayerPane(
                 SnackbarController.show(
                     AppStrings.get(R.string.rs_online_play_failed, error.errorCodeName)
                 )
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && activeState.value) {
+                    onEndedState.value?.invoke()
+                }
             }
         }
         player.addListener(listener)
@@ -467,14 +618,30 @@ internal fun MediaPlayerPane(
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     // ★ 只有设过监听器，media3 才会显示全屏按钮 —— 内联场景不设，按钮自然不出现
                     if (allowFullscreen) {
-                        setFullscreenButtonClickListener { isFullScreen -> onFullscreenChanged(isFullScreen) }
+                        setFullscreenButtonClickListener { isFullScreen ->
+                            fullscreen = isFullScreen
+                            // 全屏铺满：裁切填满整屏（ZOOM），退出恢复完整画面（FIT）
+                            resizeMode = if (isFullScreen) {
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                            } else {
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }
+                            onFullscreenChanged(isFullScreen)
+                        }
                     }
                     // ★ 必须写 this.player：块内 `player` 会先解析成外层的局部 val（局部变量优先于
                     // 隐式接收者成员），写成 `player = player` 会被判成给 val 赋值而编译失败
                     this.player = player
                 }
             },
-            update = { view -> view.player = player },
+            update = { view ->
+                view.player = player
+                view.resizeMode = if (fullscreen) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)

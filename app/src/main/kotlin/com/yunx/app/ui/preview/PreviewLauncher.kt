@@ -62,7 +62,17 @@ data class PreviewRequest(
      *   而下载还要 `fileName` / 合轨音轨等 —— 让调用方（结果页）拿着下标回自己那份列表取原始条目，
      *   两边都不必为了对方改自己的数据模型。网盘预览不传它，于是网盘预览页没有下载按钮（行为不变）。
      */
-    val onDownload: ((Int) -> Unit)? = null
+    val onDownload: ((Int) -> Unit)? = null,
+    /**
+     * 连播列表（同文件夹视频的标题，按播放顺序）；非空表示这是「连播预览」，
+     * [media] 只放当前一集，[startIndex] 是它在列表中的位置。
+     */
+    val episodes: List<String> = emptyList(),
+    /**
+     * 按下标现取某一集的直链（连播切集时调用）。直链带签名有时效，不能开播前把几十集全取好，
+     * 所以切到哪集取哪集；取失败返回 null，预览页提示并停在当前集。
+     */
+    val episodeFetcher: (suspend (Int) -> PreviewMedia?)? = null
 )
 
 /**
@@ -83,15 +93,23 @@ object PreviewLauncher {
         items: List<PreviewMedia>,
         startIndex: Int = 0,
         title: String = "",
-        onDownload: ((Int) -> Unit)? = null
+        onDownload: ((Int) -> Unit)? = null,
+        episodes: List<String> = emptyList(),
+        episodeFetcher: (suspend (Int) -> PreviewMedia?)? = null
     ) {
         val valid = items.filter { it.url.isNotBlank() }
         if (valid.isEmpty()) return
         _request.value = PreviewRequest(
             media = valid,
-            startIndex = startIndex.coerceIn(0, valid.lastIndex),
+            startIndex = if (episodes.isNotEmpty()) {
+                startIndex.coerceIn(0, episodes.lastIndex)
+            } else {
+                startIndex.coerceIn(0, valid.lastIndex)
+            },
             title = title,
-            onDownload = onDownload
+            onDownload = onDownload,
+            episodes = episodes,
+            episodeFetcher = episodeFetcher
         )
     }
 
