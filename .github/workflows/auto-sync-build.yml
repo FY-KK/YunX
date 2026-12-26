@@ -1,0 +1,67 @@
+name: Auto Sync Upstream & Build
+
+on:
+  schedule:
+    # 每天北京时间 03:00 检查原版更新
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge upstream into fork
+        id: merge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          resp=$(gh api -X POST repos/${{ github.repository }}/merge-upstream -f branch=master)
+          echo "$resp"
+          msg=$(echo "$resp" | python3 -c "import json,sys; print(json.load(sys.stdin).get('message',''))")
+          echo "message=$msg" >> "$GITHUB_OUTPUT"
+          if echo "$msg" | grep -qi "up to date"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout merged code
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Set up JDK 17
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Build debug APK
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --console=plain
+
+      - name: Upload APK artifact
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Publish to preview release
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete preview-latest --yes --cleanup-tag || true
+          gh release create preview-latest \
+            app/build/outputs/apk/debug/app-debug.apk \
+            --title "云析改版（连播+全屏横屏）" \
+            --notes "自动合并原版更新后构建。覆盖安装即可，签名与改版一致。"
