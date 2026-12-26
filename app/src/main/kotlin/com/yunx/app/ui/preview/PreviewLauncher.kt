@@ -166,3 +166,4 @@ object PreviewTypes {
     /** 文本预览是否渲染成 Markdown（只有 md/markdown 走渲染，其余保持等宽纯文本） */
     fun isMarkdown(fileName: String): Boolean = extensionOf(fileName) in setOf("md", "markdown")
 }
+
