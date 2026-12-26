@@ -23,6 +23,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -274,6 +277,8 @@ private fun EpisodePlayerPane(
     var index by remember(request) { mutableStateOf(request.startIndex) }
     var media by remember(request) { mutableStateOf(request.media.firstOrNull()) }
     var loading by remember(request) { mutableStateOf(false) }
+    // 上下集条跟随播放器控制栏显隐：点画面出控制栏时它出现，控制栏自动消失时它一起消失
+    var barVisible by remember(request) { mutableStateOf(true) }
 
     fun goTo(target: Int) {
         if (loading || target !in request.episodes.indices || target == index) return
@@ -298,13 +303,20 @@ private fun EpisodePlayerPane(
                 active = true,
                 onFullscreenChanged = onFullscreenChanged,
                 onEnded = { if (index + 1 < request.episodes.size) goTo(index + 1) },
+                onControllerVisibilityChanged = { barVisible = it },
                 modifier = Modifier.fillMaxSize()
             )
         }
         if (loading) {
             CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
         }
-        // 上下集 + 集数（底部，半透明底衬保证压在画面上也看得清）
+        // 上下集 + 集数（底部，半透明底衬保证压在画面上也看得清；跟随控制栏自动消失）
+        AnimatedVisibility(
+            visible = barVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -331,6 +343,7 @@ private fun EpisodePlayerPane(
                     Text("下一集")
                 }
             }
+        }
         }
     }
 }
@@ -548,6 +561,8 @@ internal fun MediaPlayerPane(
     modifier: Modifier = Modifier,
     /** 自然播完回调（连播切下一集）；手动暂停/退出不触发 */
     onEnded: (() -> Unit)? = null,
+    /** 播放器控制栏显隐回调（连播上下集条跟随它一起消失） */
+    onControllerVisibilityChanged: ((Boolean) -> Unit)? = null,
     /** 内联（结果页）用：不给全屏按钮 —— 全屏要宿主页面配合，内联场景没有对应 UI */
     allowFullscreen: Boolean = true
 ) {
@@ -615,6 +630,11 @@ internal fun MediaPlayerPane(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = true
+                    setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener { visibility ->
+                            onControllerVisibilityChanged?.invoke(visibility == android.view.View.VISIBLE)
+                        }
+                    )
                     setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     // ★ 只有设过监听器，media3 才会显示全屏按钮 —— 内联场景不设，按钮自然不出现
                     if (allowFullscreen) {
