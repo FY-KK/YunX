@@ -12,6 +12,9 @@ permissions:
 jobs:
   sync-and-build:
     runs-on: ubuntu-latest
+    # CI 访问阿里云镜像会 502：跳过国内镜像，直接走官方源（与 ci.yml 一致）
+    env:
+      YUNX_USE_MIRROR: "false"
     steps:
       - name: Merge upstream into fork
         id: merge
@@ -42,11 +45,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Cache Gradle and dependencies
+        if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Build debug APK
         if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --console=plain
+          ./gradlew assembleDebug --no-daemon --console=plain
 
       - name: Upload APK artifact
         if: steps.merge.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
