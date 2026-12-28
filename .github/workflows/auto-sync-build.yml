@@ -27,7 +27,10 @@ jobs:
           echo "$resp"
           after=$(gh api repos/${{ github.repository }}/commits/master --jq .sha)
           echo "before=$before after=$after"
-          if [ "$before" = "$after" ]; then
+          # 补构建：已发布版本与最新代码不一致（上次构建失败）也要构建
+          published=$(gh api repos/${{ github.repository }}/git/ref/tags/preview-latest --jq .object.sha 2>/dev/null || echo none)
+          echo "published=$published"
+          if [ "$before" = "$after" ] && [ "$published" = "$after" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
