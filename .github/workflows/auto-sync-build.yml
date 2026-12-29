@@ -30,7 +30,12 @@ jobs:
           # 补构建：已发布版本与最新代码不一致（上次构建失败）也要构建
           published=$(gh api repos/${{ github.repository }}/git/ref/tags/preview-latest --jq .object.sha 2>/dev/null || echo none)
           echo "published=$published"
-          if [ "$before" = "$after" ] && [ "$published" = "$after" ]; then
+          only_workflow=false
+          if [ "$published" != "none" ] && [ "$published" != "$after" ]; then
+            files=$(gh api repos/${{ github.repository }}/compare/$published...$after --jq '.files[].filename' 2>/dev/null || echo unknown)
+            if [ -n "$files" ] && ! echo "$files" | grep -qv '^\.github/'; then only_workflow=true; fi
+          fi
+          if [ "$before" = "$after" ] && { [ "$published" = "$after" ] || [ "$only_workflow" = "true" ]; }; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
