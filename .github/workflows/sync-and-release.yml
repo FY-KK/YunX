@@ -298,7 +298,7 @@ jobs:
 
           NOTES_FILE="$RUNNER_TEMP/release-notes-${TAG}.md"
           cat > "$NOTES_FILE" <<EOF
-          ### 云析安卓版（极简网盘视频连播改版）${TAG}
+          ### YunX ${TAG} (改版)
 
           本版本自动同步自上游 [${UPSTREAM_REPO}](https://github.com/${UPSTREAM_REPO})，并完整内置**极简主题自适应网盘视频在线播放器**：
           - 网盘分享列表点击视频直接播放（行尾保留快捷菜单），目录顶栏一键「连播 / 继续连播」，个人网盘视频预览同步接入
@@ -317,12 +317,12 @@ jobs:
 
           if gh release view "$TAG" --repo "$FORK_REPO" >/dev/null 2>&1; then
             echo "Release ${TAG} 已存在，覆盖上传最新 APK 与说明..."
-            gh release edit "$TAG" --repo "$FORK_REPO" --notes-file "$NOTES_FILE"
+            gh release edit "$TAG" --repo "$FORK_REPO" --title "YunX ${TAG} (改版)" --notes-file "$NOTES_FILE"
             gh release upload "$TAG" "$APK" --repo "$FORK_REPO" --clobber
           else
             ARGS=(release create "$TAG" "$APK"
               --repo "$FORK_REPO"
-              --title "YunX Android ${TAG} (极简视频连播改版)"
+              --title "YunX ${TAG} (改版)"
               --notes-file "$NOTES_FILE"
               --target "${{ needs.sync-and-check.outputs.commit_sha }}")
             if [ "$IS_PRE" = "true" ]; then

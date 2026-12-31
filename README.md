@@ -2,22 +2,20 @@
 
 <img src="app/src/main/res/drawable/icon.png" width="120" alt="云析 YunX" />
 
-# 云析 · YunX
+# 云析 · YunX (改版)
 
-**粘贴分享链接，直接高速下载 —— 一个开源的 Android 网盘 / 视频解析下载应用**
+**基于 [CYQawa/YunX](https://github.com/CYQawa/YunX) 的 Android 安卓改版 —— 新增极简主题自适应网盘视频在线预览与横屏全屏连播播放器，支持每日自动同步上游并发布改版更新**
 
-识别夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版 的分享链接并自动匹配提取码；也能解析抖音 / 小红书 / 快手 / 微博 / AcFun / 哔哩哔哩 / Pixiv 的视频与图集。Range 分片并发 + 断点续传，图片 / 视频 / 音频可在线预览。
+识别夸克 / UC / 迅雷 / 百度 / 139 / 123 / 115 / 光鸭 / 蓝奏云 / 蓝奏云优享版 的分享链接并自动匹配提取码；也能解析抖音 / 小红书 / 快手 / 微博 / AcFun / 哔哩哔哩 / Pixiv 的视频与图集。Range 分片并发 + 断点续传，网盘视频点击即播。
 
-[![Release](https://img.shields.io/github/v/release/CYQawa/YunX?style=flat-square\&label=release\&color=4C8BF5)](https://github.com/CYQawa/YunX/releases/latest)
-[![Stars](https://img.shields.io/github/stars/CYQawa/YunX?style=flat-square\&logo=github\&color=4C8BF5)](https://github.com/CYQawa/YunX/stargazers)
+[![Release](https://img.shields.io/github/v/release/FY-KK/YunX?style=flat-square\&label=release\&color=4C8BF5)](https://github.com/FY-KK/YunX/releases/latest)
+[![Upstream](https://img.shields.io/badge/upstream-CYQawa%2FYunX-4C8BF5?style=flat-square\&logo=github)](https://github.com/CYQawa/YunX)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square\&logo=android\&logoColor=white)](#构建)
+[![Platform](https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square\&logo=android\&logoColor=white)](#构建与产物)
 [![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=flat-square\&logo=kotlin\&logoColor=white)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-MD3Expressive-4285F4?style=flat-square\&logo=jetpackcompose\&logoColor=white)](https://developer.android.com/jetpack/compose)
 
-[下载最新版](https://github.com/CYQawa/YunX/releases/latest) · [功能](#功能) · [使用](#使用) · [构建](#构建) · [常见问题](#常见问题)
-
-[![QQ交流群](https://img.shields.io/badge/QQ%E7%BE%A4-635207650-12B7F5?style=flat-square\&logo=qq\&logoColor=white)](http://qm.qq.com/cgi-bin/qm/qr?...\&group_code=635207650)
+[下载改版最新版](https://github.com/FY-KK/YunX/releases/latest) · [功能](#功能) · [自动同步与更新](#自动同步上游与改版自动更新) · [使用](#使用) · [构建](#构建与产物) · [PC 改版](https://github.com/FY-KK/YunX-Desktop)
 
 </div>
 
@@ -26,9 +24,14 @@
 > **云析永远免费开源。** 如果你是在任何地方"花钱买到"的，说明你被骗了，请立即退款。
 > 任何收费版本均为二次打包的诈骗版本，与本项目无关。
 
-> **云析使用AGPL-3.0开源协议** 如果你使用了云析的代码，未经授权请遵守协议，同样以AGPL-3.0开放源代码
+> **本项目基于 AGPL-3.0 协议开源**，派生自官方安卓版 [CYQawa/YunX](https://github.com/CYQawa/YunX)（官方 PC 端见 [tidain/YunX-Desktop](https://github.com/tidain/YunX-Desktop)，PC 同款改版见 [FY-KK/YunX-Desktop](https://github.com/FY-KK/YunX-Desktop)）。
 
-> 本仓库为 Android 端 App；官方 PC 端见 [YunX-Desktop](https://github.com/tidain/YunX-Desktop)
+## 改版说明
+
+本仓库是云析 Android 端（[CYQawa/YunX](https://github.com/CYQawa/YunX)）的**个人维护改版**，在完整保留原版全部功能的基础上新增：
+
+- **点击即播的极简主题自适应播放器**：网盘分享列表点击视频直接开播（行尾保留 `⋮` 菜单，个人网盘视频预览同步接入），界面 100% 跟随云析浅色/深色、动态取色与自定义种子色；支持横屏沉浸真全屏（3.2 秒自动隐藏悬浮栏）、自然剧集排序、默认收起的方格/列表选集、自动连播（3 秒倒计时）/单集循环/列表循环、`0.5x~3.0x` 无缝倍速、画面比例、断点续播与完整移动端手势。
+- **自动追更上游与软件内直接升级改版**：内置更新源已指向本仓库 [FY-KK/YunX](https://github.com/FY-KK/YunX)，GitHub Actions 每日自动合并上游最新代码并构建 R8 精简签名版 APK，在软件内检查更新即可直接覆盖升级新版改版。
 
 ## 截图
 
