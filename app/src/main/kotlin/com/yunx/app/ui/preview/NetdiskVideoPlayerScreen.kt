@@ -33,6 +33,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -56,6 +58,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -333,27 +336,33 @@ fun NetdiskVideoPlayerScreen(
     }
 
     // ---- 横屏沉浸全屏控制 ----
-    DisposableEffect(fullscreen, activity) {
-        val act = activity
-        if (act != null) {
-            val controller = WindowCompat.getInsetsController(act.window, view)
-            if (fullscreen) {
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    act.window.attributes = act.window.attributes.apply {
-                        layoutInDisplayCutoutMode =
-                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    }
+    var wasFullscreen by remember { mutableStateOf(false) }
+    LaunchedEffect(fullscreen, activity) {
+        val act = activity ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(act.window, view)
+        if (fullscreen) {
+            wasFullscreen = true
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                act.window.attributes = act.window.attributes.apply {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
-            } else {
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            if (wasFullscreen) {
+                wasFullscreen = false
+                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                delay(400L)
+                if (!fullscreen) {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
             }
         }
-        onDispose {}
     }
 
     // 播放中保持屏幕常亮
@@ -882,7 +891,7 @@ fun NetdiskVideoPlayerScreen(
                                 showEpisodePanel = false
                             },
                             onClose = { showEpisodePanel = false },
-                            modifier = Modifier.fillMaxSize().padding(12.dp)
+                            modifier = Modifier.fillMaxSize().displayCutoutPadding().padding(12.dp)
                         )
                     }
                 }
@@ -955,7 +964,7 @@ private fun MinimalAndroidTopBar(
         contentColor = cs.onSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = if (overlayMode) Modifier else Modifier.statusBarsPadding()) {
+        Column(modifier = if (overlayMode) Modifier.displayCutoutPadding() else Modifier.statusBarsPadding()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1955,18 +1964,33 @@ private fun MinimalAndroidBottomDock(
         contentColor = cs.onSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = if (overlayMode) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Column(
+            modifier = if (overlayMode) {
+                Modifier.fillMaxWidth().displayCutoutPadding()
+            } else {
+                Modifier.fillMaxWidth().navigationBarsPadding()
+            }
+        ) {
             if (!overlayMode) {
                 HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant.copy(alpha = 0.45f))
             }
 
-            // 进度条行
+            // 进度条行：时间放滑块两端（移动播放器标准布局，为下方控制行腾出充足宽度，保证窄屏与大字体也能完整显示全屏键）
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 2.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = NetdiskVideoPlaybackDefaults.formatDuration(displayPosMs),
+                    color = if (dragging) cs.primary else cs.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = if (dragging) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Spacer(Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (bufferedFraction > 0.01f) {
                         Box(
@@ -2009,20 +2033,17 @@ private fun MinimalAndroidBottomDock(
                         modifier = Modifier.fillMaxWidth().height(26.dp)
                     )
                 }
-                if (dragging && seekable) {
-                    Spacer(Modifier.width(6.dp))
-                    Surface(shape = RoundedCornerShape(6.dp), color = cs.primaryContainer) {
-                        Text(
-                            text = "${NetdiskVideoPlaybackDefaults.formatDuration(displayPosMs)} / ${NetdiskVideoPlaybackDefaults.formatDuration(durationMs)}",
-                            color = cs.onPrimaryContainer,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (seekable) NetdiskVideoPlaybackDefaults.formatDuration(durationMs) else "--:--",
+                    color = cs.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            // 控制按钮行
+            // 控制按钮行：左侧固定播放控制，右侧固定全屏按钮（永不被挤出屏幕），中间功能键自动留白/兜底横向滚动
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2063,51 +2084,56 @@ private fun MinimalAndroidBottomDock(
                     )
                 }
 
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
 
-                Text(
-                    text = "${NetdiskVideoPlaybackDefaults.formatDuration(displayPosMs)} / ${if (seekable) NetdiskVideoPlaybackDefaults.formatDuration(durationMs) else "--:--"}",
-                    color = cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    maxLines = 1
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                AndroidDockFlatButton(
-                    text = if (abs(rate - 1.0f) < 0.01f) "倍速" else "${NetdiskVideoPlaybackDefaults.formatRate(rate)}x",
-                    active = activeStrip == AndroidPlayerStrip.SPEED || abs(rate - 1.0f) >= 0.01f,
-                    onClick = { onToggleStrip(AndroidPlayerStrip.SPEED) }
-                )
-
-                AndroidDockFlatButton(
-                    text = playMode.shortLabel,
-                    active = activeStrip == AndroidPlayerStrip.PLAY_MODE || playMode != VideoPlayMode.STOP_AFTER_ONE,
-                    onClick = { onToggleStrip(AndroidPlayerStrip.PLAY_MODE) }
-                )
-
-                if (episodeCount > 1) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     AndroidDockFlatButton(
-                        text = "选集",
-                        active = drawerOpen,
-                        onClick = onToggleDrawer
+                        text = if (abs(rate - 1.0f) < 0.01f) "倍速" else "${NetdiskVideoPlaybackDefaults.formatRate(rate)}x",
+                        active = activeStrip == AndroidPlayerStrip.SPEED || abs(rate - 1.0f) >= 0.01f,
+                        onClick = { onToggleStrip(AndroidPlayerStrip.SPEED) }
+                    )
+
+                    AndroidDockFlatButton(
+                        text = playMode.shortLabel,
+                        active = activeStrip == AndroidPlayerStrip.PLAY_MODE || playMode != VideoPlayMode.STOP_AFTER_ONE,
+                        onClick = { onToggleStrip(AndroidPlayerStrip.PLAY_MODE) }
+                    )
+
+                    if (episodeCount > 1) {
+                        AndroidDockFlatButton(
+                            text = "选集",
+                            active = drawerOpen,
+                            onClick = onToggleDrawer
+                        )
+                    }
+
+                    AndroidDockIconButton(
+                        icon = Icons.Outlined.MoreVert,
+                        description = "更多设置",
+                        enabled = true,
+                        active = activeStrip == AndroidPlayerStrip.MORE,
+                        onClick = { onToggleStrip(AndroidPlayerStrip.MORE) }
                     )
                 }
 
-                AndroidDockIconButton(
-                    icon = Icons.Outlined.MoreVert,
-                    description = "更多设置",
-                    enabled = true,
-                    active = activeStrip == AndroidPlayerStrip.MORE,
-                    onClick = { onToggleStrip(AndroidPlayerStrip.MORE) }
-                )
-
-                AndroidDockIconButton(
-                    icon = if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                    description = if (fullscreen) "退出全屏" else "全屏",
-                    enabled = true,
-                    onClick = onToggleFullscreen
-                )
+                // 全屏 / 退出全屏按钮：钉死在最右侧，绝不被挤出屏幕
+                IconButton(
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Icon(
+                        imageVector = if (fullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = if (fullscreen) "退出全屏" else "全屏",
+                        tint = cs.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
         }
     }
@@ -2157,6 +2183,8 @@ private fun AndroidDockFlatButton(
             color = if (active) cs.onPrimaryContainer else cs.onSurfaceVariant,
             style = MaterialTheme.typography.labelMedium,
             fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
         )
     }
