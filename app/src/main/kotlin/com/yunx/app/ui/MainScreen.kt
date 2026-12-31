@@ -165,6 +165,7 @@ import com.yunx.app.ui.login.XunleiWebLoginScreen
 import com.yunx.app.ui.login.VideoLoginScreen
 import com.yunx.app.ui.navigation.MainTab
 import com.yunx.app.ui.preview.MediaPreviewScreen
+import com.yunx.app.ui.preview.NetdiskVideoPlayerScreen
 import com.yunx.app.ui.preview.PreviewLauncher
 import com.yunx.app.ui.screens.AboutScreen
 import com.yunx.app.ui.screens.AnnouncementPopupDialog
@@ -1071,6 +1072,33 @@ fun MainScreen(
     //   完全不组合，天然满足「预览一旦打开就独占屏幕」；排在登录页之后是为了让登录流程不被预览打断
     //   （登录是更长的事务，用户点开登录页时不该被一次预览请求顶掉）。
     //   预览页自己带 Scaffold + BackHandler，关闭即 PreviewLauncher.dismiss() → request 变 null → 回到原页面。
+    // ★ 网盘视频在线播放器：全屏独占，跟随软件主题，支持横屏沉浸全屏 / 连播 / 倍速 / 选集 / 手势
+    val netdiskVideoRequest = resolveViewModel.videoPreviewRequest
+    if (netdiskVideoRequest != null) {
+        NetdiskVideoPlayerScreen(
+            request = netdiskVideoRequest,
+            onResolveStream = { file -> resolveViewModel.resolveVideoStream(file) },
+            onDownloadFile = { file -> resolveViewModel.downloadVideoInBackground(file) },
+            onDismiss = { resolveViewModel.dismissVideoPreview() }
+        )
+        return
+    }
+
+    val cloudVideoRequest by PreviewLauncher.videoRequest.collectAsState()
+    if (cloudVideoRequest != null) {
+        val req = cloudVideoRequest!!
+        NetdiskVideoPlayerScreen(
+            request = req,
+            onResolveStream = { _ ->
+                req.preResolvedStream?.let { Result.success(it) }
+                    ?: Result.failure(IllegalStateException("视频地址已失效，请返回网盘列表重新打开"))
+            },
+            onDownloadFile = null,
+            onDismiss = { PreviewLauncher.dismiss() }
+        )
+        return
+    }
+
     val previewRequest by PreviewLauncher.request.collectAsState()
     if (previewRequest != null) {
         MediaPreviewScreen(

@@ -47,7 +47,12 @@
 
 - **高速下载** —— Range 分片并发 + 断点续传，任务保存请求头与固定分片规划，并发上限 32
 
-- **在线预览与播放** —— 图片 / 视频 / 音频直接在线播放（逐请求带上 Referer / Cookie，直链不再 403）；网盘里的常见文本文件也能在线打开
+- **在线预览与极简网盘视频连播播放器** —— 网盘分享列表**点击视频文件即可直接打开播放**（行尾保留 `⋮` 操作菜单），目录顶栏提供一键「连播 / 继续连播」，下载直链弹窗也支持「在线播放」复用直链；个人网盘页的视频预览同步接入同一播放器。播放器采用**极简网盘风格并完整跟随软件 Material 3 浅色/深色、动态取色与自定义种子色**，选集面板默认收起不侵占画面，内置：
+  - **真横屏沉浸全屏**：自动切换横屏、隐藏状态栏/导航栏并适配挖孔屏边缘，3.2 秒无操作自动隐去悬浮控制栏；
+  - **连播与选集**：自动按自然数字与中文集数排序，支持自动连播（3 秒倒计时，可立即播放/取消）、单集循环、列表循环与播完暂停；竖屏底部弹窗 / 横屏右侧滑出选集（4 列方格 / 详细列表、正倒序、剧集搜索、观看进度条）；
+  - **无损倍速与画面比例**：基于 Media3 ExoPlayer 原生支持 `0.5x ~ 3.0x` 无缝倍速、画面比例（适应 / 裁剪铺满 / 拉伸铺满）、断点续播记忆、播放器内一键后台下载；
+  - **移动端完整手势**：左右双击快退/快进 10 秒、双击中间播放/暂停、长按 `2.0x` 快进（松手复原）、横滑精准拖进度、左侧上下滑调亮度、右侧上下滑调音量；
+  - **兼容与清理**：百度 P2P 模式下自动提取明文 CDN 地址用于在线流播，切集或关闭播放器自动清理夸克 / 115 / 光鸭等平台的云端临时转存目录；图片 / 音频 / 常见文本与 Markdown 文件继续走逐请求带 `Referer`/`Cookie` 的全局预览页。
 
 - **图集两列网格** —— 图文笔记直接把图铺成两列，点开可翻页 / 双指放大 / 单张下载，长按进入多选批量下载
 
@@ -113,8 +118,9 @@
 
 1. 在「账号」页登录需要使用的网盘账号（需要登录的视频平台也在这里登录）
 2. 在「解析」页粘贴链接（可带提取码）：分享链接解析网盘，视频链接会自动识别平台
-3. 网盘链接浏览分享内容、点击文件获取下载直链；视频链接在结果页直接预览或下载，图片笔记长按可多选
-4. 在「下载」页查看进度，支持暂停 / 继续 / 删除 / 打开
+3. 网盘分享链接进入文件列表后，**点击任意视频文件即可直接打开极简播放器在线观看**（点行尾 `⋮` 仍可下载或转存；目录顶栏提供一键「连播 / 继续连播」）；点击其他文件弹出操作菜单（下载 / 预览 / 转存），视频直链弹窗内同样支持「在线播放」；视频作品链接在结果页直接预览或下载，图片笔记长按可多选
+4. 播放器手势：左右双击快退/快进 10 秒、双击中间播放/暂停、长按 2.0x 临时倍速、横滑调进度、左滑调亮度、右滑调音量，点击右下角全屏键切换横屏沉浸全屏
+5. 在「下载」页查看进度，支持暂停 / 继续 / 删除 / 打开
 
 ## 技术栈
 
@@ -128,15 +134,64 @@
 | 音视频合轨 | MediaExtractor + MediaMuxer（系统原生，逐样本重封装不重编码） |
 | 构建    | Gradle + KSP                                 |
 
-## 构建
+## 核心目录与模块结构
 
-要求：minSdk 24，targetSdk 34。
-
-```bash
-git clone https://github.com/CYQawa/YunX.git
+```text
+Project14_YunX-Android/
+├── app/src/main/
+│   ├── AndroidManifest.xml                                 # 应用权限、深链接与 MainActivity 横竖屏无缝切换配置
+│   └── kotlin/com/yunx/app/
+│       ├── MainActivity.kt / YunXApp.kt                    # 单 Activity 入口与全局初始化
+│       ├── data/
+│       │   ├── network/                                    # 10 大网盘 + GitHub + 视频平台 API 与协议实现
+│       │   ├── repository/                                 # 网盘账号与分享解析仓库（含免转存与临时目录清理）
+│       │   ├── download/                                   # Range 分片多线程下载器、DASH/HLS 合轨、百度 P2P
+│       │   ├── preview/                                    # 网盘视频在线预览与连播核心数据层
+│       │   │   ├── NetdiskVideoCatalog.kt                  # 视频后缀识别、标题清洗与自然剧集排序（含中文集数）
+│       │   │   ├── NetdiskVideoSession.kt                  # 连播模式、画面比例、播放会话与已解析流模型
+│       │   │   └── VideoPlaybackHistory.kt                 # 单集断点续播记忆与播放器偏好持久化
+│       │   ├── db/ / prefs/ / security/ / backup/ / update/ # Room 数据库、设置项、认证备份与更新检测
+│       └── ui/
+│           ├── MainScreen.kt                               # 主导航框架与全屏视频播放器顶层挂载
+│           ├── preview/
+│           │   ├── NetdiskVideoPlayerScreen.kt             # 极简主题自适应 Media3 ExoPlayer 播放器、横屏沉浸全屏、选集与手势
+│           │   ├── MediaPreviewScreen.kt / PreviewLauncher.kt / CloudPreview.kt # 图片/音频/文本预览与个人网盘视频直连入口
+│           ├── resolve/
+│           │   ├── ShareDetailScreen.kt                    # 网盘分享列表（视频点击即播、行尾快捷菜单、顶部连播入口）
+│           │   ├── DownloadLinkDialog.kt / ResolveFileActionSheet.kt # 直链弹窗（含「在线播放」）与操作底部弹窗
+│           ├── screens/ / viewmodel/ / login/ / theme/     # 各页面、ViewModel、登录流程与 Material 3 主题
+├── app/src/test/kotlin/com/yunx/app/data/preview/          # 网盘视频目录、连播状态与续播历史 JUnit 单元测试
+├── .github/workflows/sync-and-release.yml                  # GitHub Actions 自动同步上游 CYQawa/YunX 并发布改版 APK Release
+└── release/                                                # 已签名可直接安装的 Android APK 构建产物
 ```
 
-用 Android Studio 打开项目直接构建即可。项目在 AndroidIDE 上开发调试，理论上也兼容其它 Android 构建环境。
+## 自动同步上游与改版自动更新
+
+- **应用内更新源**：[UpdateChecker.kt](app/src/main/kotlin/com/yunx/app/data/update/UpdateChecker.kt) 与 [UpdateSheet.kt](app/src/main/kotlin/com/yunx/app/ui/screens/UpdateSheet.kt) 已指向 `FY-KK/YunX`（Gopeed 下载内核源保持 `CYQawa/yunx_gopeed_build` 不变），在软件内「设置 → 检查更新」或启动自动弹窗中升级时始终下载并覆盖安装改版 APK，改版功能持续保留。
+- **云端自动同步与发版**：[.github/workflows/sync-and-release.yml](.github/workflows/sync-and-release.yml) 每天北京时间 10:00 自动合并上游 `CYQawa/YunX` 的 `master` 更新（也可随时手动 `Run workflow`），运行全量单元测试后构建 R8 精简签名版 `YunX-Android-<ver>.apk` 并发布到 `FY-KK/YunX` Releases；合并发生冲突时会自动创建提醒 Issue。
+
+## 构建与产物
+
+要求：JDK 17、Android SDK（`compileSdk 36` / `minSdk 24` / `targetSdk 34`）。
+
+```powershell
+# 运行全量单元测试
+.\gradlew.bat :app:testDebugUnitTest --console=plain
+
+# 编译 Debug APK（使用 debug.keystore 自动签名）
+.\gradlew.bat :app:assembleDebug --console=plain
+
+# 编译 R8 精简签名版 Release APK（通过环境变量传入证书信息）
+$env:YUNX_KEYSTORE_FILE = "debug.keystore"
+$env:YUNX_KEYSTORE_PASSWORD = "android"
+$env:YUNX_KEY_ALIAS = "androiddebugkey"
+$env:YUNX_KEY_PASSWORD = "android"
+.\gradlew.bat :app:assembleRelease --console=plain
+```
+
+当前已构建并经 `apksigner` 校验通过的安装包位于 `release\` 目录：
+- **R8 精简正式签名包（推荐直接安装）**：`release\YunX-Android-1.3.1.apk`
+- **调试版安装包**：`release\YunX-Android-1.3.1-debug.apk`
 
 ## 友情推荐
 

@@ -28,6 +28,7 @@ import android.content.Context
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -40,10 +41,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
@@ -58,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yunx.app.data.network.BaiduP2pSpec
 import com.yunx.app.data.network.model.DownloadLink
+import com.yunx.app.data.preview.NetdiskVideoCatalog
 import com.yunx.app.ui.SnackbarController
 import com.yunx.app.ui.rememberGlobalSnackbarHostState
 
@@ -70,10 +74,13 @@ fun DownloadLinkDialog(
     link: DownloadLink,
     onDownload: () -> Unit,
     onDismiss: () -> Unit,
+    /** 非空且为视频文件时显示「在线播放」按钮，直接复用已解析直链进入播放器 */
+    onPreviewVideo: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isP2p = BaiduP2pSpec.isP2p(link.downloadUrl)
+    val canPreviewVideo = onPreviewVideo != null && NetdiskVideoCatalog.isVideoFileName(link.filename)
     // Dialog 内提示宿主（AlertDialog 为独立窗口）
     val snackbarHostState = rememberGlobalSnackbarHostState()
 
@@ -161,16 +168,29 @@ fun DownloadLinkDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onDownload() }
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.sh_start_download))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (canPreviewVideo) {
+                    FilledTonalButton(onClick = { onPreviewVideo?.invoke() }) {
+                        Icon(
+                            imageVector = Icons.Outlined.PlayCircleOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("在线播放")
+                    }
+                }
+                Button(
+                    onClick = { onDownload() }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(stringResource(R.string.sh_start_download))
+                }
             }
         },
         dismissButton = {

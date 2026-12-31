@@ -110,6 +110,7 @@ import com.yunx.app.ui.components.FileNameText
 import com.yunx.app.ui.components.GitHubMarkdownImageTransformer
 import com.yunx.app.ui.components.compactMarkdownTypography
 import com.yunx.app.ui.items.logoRes
+import com.yunx.app.data.preview.NetdiskVideoCatalog
 import com.yunx.app.ui.resolve.DownloadLinkDialog
 import com.yunx.app.ui.resolve.ShareDetailScreen
 import com.yunx.app.ui.viewmodel.BaiduCloudViewModel
@@ -522,6 +523,11 @@ fun ResolveScreen(
         DownloadLinkDialog(
             link = link,
             onDownload = { viewModel.startDownload(link) },
+            onPreviewVideo = if (NetdiskVideoCatalog.isVideoFileName(link.filename)) {
+                { viewModel.openVideoPreviewFromDialog(link) }
+            } else {
+                null
+            },
             onDismiss = { viewModel.dismissDownloadDialog() }
         )
     }

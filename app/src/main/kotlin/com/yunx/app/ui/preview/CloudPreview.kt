@@ -19,6 +19,9 @@
 package com.yunx.app.ui.preview
 
 import com.yunx.app.data.network.model.ShareFile
+import com.yunx.app.data.preview.NetdiskResolvedVideoStream
+import com.yunx.app.data.preview.NetdiskVideoCatalog
+import com.yunx.app.data.preview.NetdiskVideoPreviewRequest
 
 /**
  * 云盘浏览页（各网盘「我的网盘」目录）的在线预览入口。
@@ -62,6 +65,26 @@ internal object CloudPreview {
         val kind = PreviewTypes.kindOf(file.fname) ?: return
         if (kind == PreviewKind.TEXT) {
             PreviewLauncher.openText(url = url, fileName = file.fname, headers = headers, title = file.fname)
+            return
+        }
+        if (kind == PreviewKind.VIDEO) {
+            val stream = NetdiskResolvedVideoStream(
+                file = file,
+                url = url,
+                headers = headers,
+                isHls = isHls || url.contains(".m3u8", ignoreCase = true)
+            )
+            PreviewLauncher.openVideo(
+                NetdiskVideoPreviewRequest(
+                    shareId = "cloud_drive",
+                    folderTitle = NetdiskVideoCatalog.displayTitle(file.fname),
+                    platformName = "个人网盘",
+                    playlist = listOf(file),
+                    initialIndex = 0,
+                    preResolvedFid = file.fid,
+                    preResolvedStream = stream
+                )
+            )
             return
         }
         PreviewLauncher.openMedia(

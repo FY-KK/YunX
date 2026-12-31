@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -64,6 +65,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -108,6 +110,8 @@ import com.yunx.app.data.network.SharePlatform
 import com.yunx.app.data.network.model.ShareFile
 import com.yunx.app.data.network.model.ShareSession
 import com.yunx.app.data.prefs.SettingsRepository
+import com.yunx.app.data.preview.NetdiskVideoCatalog
+import com.yunx.app.data.preview.VideoPlaybackHistory
 import com.yunx.app.ui.components.FileNameText
 import com.yunx.app.ui.components.ScrollToTopButton
 import com.yunx.app.ui.components.YunXLoading
@@ -229,6 +233,19 @@ fun ShareDetailScreen(
         val q = searchQuery.trim()
         if (q.isEmpty()) files else files.filter { it.fname.contains(q, ignoreCase = true) }
     }
+    // 当前目录可在线播放的视频列表（按自然剧集排序，支持目录顶栏一键连播 / 继续连播）
+    val videoPlaylist = remember(files) { NetdiskVideoCatalog.buildPlaylist(files) }
+    val lastWatchedVideo = remember(videoPlaylist, session.shareId) {
+        if (videoPlaylist.isEmpty()) null
+        else {
+            val history = VideoPlaybackHistory.get(context)
+            videoPlaylist
+                .mapNotNull { f -> history.recordFor(session.shareId, f.fid)?.let { f to it } }
+                .filter { !it.second.completed }
+                .maxByOrNull { it.second.updatedAt }
+                ?.first
+        }
+    }
     // 各目录滚动位置记忆：进入文件夹/返回时按目录路径恢复，避免返回后列表回到顶部
     val currentDirKey = remember(pathNames) { pathNames.joinToString("/") }
     // 已应用过滚动位置的目录：从在线预览返回时（本页会随预览页一起离开组合）该标记随保存态恢复，
@@ -314,7 +331,11 @@ fun ShareDetailScreen(
                                 )
                                 Text(
                                     text = if (searchQuery.isBlank()) {
-                                        stringResource(R.string.rs_total_items, files.size)
+                                        if (videoPlaylist.isNotEmpty()) {
+                                            "${stringResource(R.string.rs_total_items, files.size)} · 含 ${videoPlaylist.size} 个视频"
+                                        } else {
+                                            stringResource(R.string.rs_total_items, files.size)
+                                        }
                                     } else {
                                         stringResource(
                                             R.string.rs_match_items,
@@ -325,6 +346,31 @@ fun ShareDetailScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            if (videoPlaylist.isNotEmpty()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        val target = lastWatchedVideo ?: videoPlaylist.first()
+                                        viewModel.openVideoPreview(target, files)
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(end = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.PlayCircleOutline,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = when {
+                                            lastWatchedVideo != null && videoPlaylist.size > 1 -> "继续连播"
+                                            videoPlaylist.size > 1 -> "连播 (${videoPlaylist.size})"
+                                            else -> "播放"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
                             IconButton(onClick = { showAddBookmark = true }) {
                                 Icon(
@@ -437,24 +483,30 @@ fun ShareDetailScreen(
             }
 
             itemsIndexed(displayFiles, key = { _, f -> f.fid }) { index, file ->
+                val isVideo = NetdiskVideoCatalog.isVideoFile(file)
                 ShareFileRow(
                     file = file,
                     shape = listGroupShape(index, displayFiles.size),
                     onClick = {
-                        if (viewModel.multiSelectMode) {
-                            viewModel.toggleSelect(file)
-                        } else if (file.isdir) {
-                            // 记录当前目录滚动位置，进入子目录后恢复子目录位置
-                            scrollPositions[currentDirKey] = listState.firstVisibleItemIndex
-                            viewModel.openFolder(file)
-                        } else {
-                            // 文件：先弹文件操作弹窗（下载/转存），不再直接进入下载流程
-                            actionFile = file
+                        when {
+                            viewModel.multiSelectMode -> viewModel.toggleSelect(file)
+                            file.isdir -> {
+                                // 记录当前目录滚动位置，进入子目录后恢复子目录位置
+                                scrollPositions[currentDirKey] = listState.firstVisibleItemIndex
+                                viewModel.openFolder(file)
+                            }
+                            isVideo -> {
+                                // 视频文件点击直接打开极简在线播放器观看（对齐主流网盘体验）
+                                viewModel.openVideoPreview(file, files)
+                            }
+                            else -> {
+                                // 其他文件：弹出操作菜单（下载 / 预览 / 转存）
+                                actionFile = file
+                            }
                         }
                     },
-                    // 文件夹点击是进入目录，故用行尾「更多」打开同一个弹窗（与网盘页一致）；
-                    // 文件点击即弹窗，不再需要行尾按钮（原来的「转存」图标已统一进弹窗）
-                    onMore = if (!viewModel.multiSelectMode && file.isdir) {
+                    // 文件夹（点击进目录）与视频文件（点击直播）都在行尾提供「更多」按钮，1 次点击仍可下载/转存
+                    onMore = if (!viewModel.multiSelectMode && (file.isdir || isVideo)) {
                         { actionFile = file }
                     } else {
                         null
@@ -990,24 +1042,29 @@ private fun FileLeadingIcon(file: ShareFile) {
 /** 行首圆形图标（文件夹 / 没有缩略图的文件）：网盘页、解析页与移动/转存选择器共用同一形态 */
 @Composable
 private fun FileIconBadge(file: ShareFile) {
+    val isVideo = NetdiskVideoCatalog.isVideoFile(file)
     Surface(
         modifier = Modifier.size(40.dp),
         shape = CircleShape,
-        color = if (file.isdir) {
-            MaterialTheme.colorScheme.secondaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerHighest
+        color = when {
+            file.isdir -> MaterialTheme.colorScheme.secondaryContainer
+            isVideo -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
         }
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = if (file.isdir) Icons.Outlined.Folder else Icons.Outlined.InsertDriveFile,
+                imageVector = when {
+                    file.isdir -> Icons.Outlined.Folder
+                    isVideo -> Icons.Outlined.PlayCircleOutline
+                    else -> Icons.Outlined.InsertDriveFile
+                },
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
-                tint = if (file.isdir) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                tint = when {
+                    file.isdir -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isVideo -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
             )
         }

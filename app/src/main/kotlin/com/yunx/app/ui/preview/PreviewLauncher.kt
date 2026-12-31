@@ -18,6 +18,7 @@
 
 package com.yunx.app.ui.preview
 
+import com.yunx.app.data.preview.NetdiskVideoPreviewRequest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,6 +80,17 @@ object PreviewLauncher {
     /** MainScreen 订阅它来挂载预览页（一次性：页面关闭后置空） */
     val request: StateFlow<PreviewRequest?> = _request.asStateFlow()
 
+    private val _videoRequest = MutableStateFlow<NetdiskVideoPreviewRequest?>(null)
+
+    /** 个人网盘视频直连极简主题播放器入口（与分享页播放器共用同一界面与手势/全屏/倍速能力） */
+    val videoRequest: StateFlow<NetdiskVideoPreviewRequest?> = _videoRequest.asStateFlow()
+
+    fun openVideo(request: NetdiskVideoPreviewRequest) {
+        if (request.playlist.isEmpty()) return
+        _request.value = null
+        _videoRequest.value = request
+    }
+
     fun openMedia(
         items: List<PreviewMedia>,
         startIndex: Int = 0,
@@ -102,6 +114,7 @@ object PreviewLauncher {
 
     fun dismiss() {
         _request.value = null
+        _videoRequest.value = null
     }
 }
 

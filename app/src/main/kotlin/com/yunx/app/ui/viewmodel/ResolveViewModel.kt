@@ -107,6 +107,9 @@ import com.yunx.app.data.repository.XunleiAccountRepository
 import com.yunx.app.data.repository.XunleiResolveRepository
 import com.yunx.app.data.repository.VideoAccountRepository
 import com.yunx.app.data.repository.VideoParseRepository
+import com.yunx.app.data.preview.NetdiskResolvedVideoStream
+import com.yunx.app.data.preview.NetdiskVideoCatalog
+import com.yunx.app.data.preview.NetdiskVideoPreviewRequest
 import com.yunx.app.ui.SnackbarController
 import com.yunx.app.ui.preview.PreviewKind
 import com.yunx.app.ui.preview.PreviewLauncher
@@ -248,6 +251,10 @@ class ResolveViewModel(
         private set
 
     var downloadLink by mutableStateOf<DownloadLink?>(null)
+        private set
+
+    /** 网盘视频在线播放器请求：非空时由 MainScreen 顶层挂载极简主题自适应播放器 */
+    var videoPreviewRequest by mutableStateOf<NetdiskVideoPreviewRequest?>(null)
         private set
 
     /**
@@ -2217,6 +2224,12 @@ class ResolveViewModel(
      * GitHub 的「直链」是按仓库路径构造出来的下载地址，属于仓库浏览流程，不提供在线预览。
      */
     fun openPreview(file: ShareFile) {
+        // 视频文件统一进入支持选集连播、倍速、全屏与手势的极简网盘播放器
+        if (!file.isdir && NetdiskVideoCatalog.isVideoFile(file)) {
+            val currentFiles = (uiState as? ResolveUiState.Detail)?.files.orEmpty()
+            openVideoPreview(file, currentFiles)
+            return
+        }
         if (currentPlatform == SharePlatform.GITHUB) return
         // 入口可见性已由 PreviewTypes 判断，这里再挡一次：不可预览的类型（压缩包/未知）不进取链流程
         val kind = PreviewTypes.kindOf(file.fname) ?: return
@@ -2292,6 +2305,208 @@ class ResolveViewModel(
                 isFetchingDownloadLink = false
             }
         }
+    }
+
+    // ---------- 网盘视频在线预览（极简主题自适应连播播放器） ----------
+
+    /** 打开网盘视频播放器：自动收集同目录全部视频按自然剧集排序连播 */
+    fun openVideoPreview(file: ShareFile, folderFiles: List<ShareFile>) {
+        if (file.isdir || !NetdiskVideoCatalog.isVideoFile(file)) return
+        val playlist = NetdiskVideoCatalog.buildPlaylist(folderFiles)
+            .ifEmpty { listOf(file) }
+        val initialIndex = playlist.indexOfFirst { it.fid == file.fid }.coerceAtLeast(0)
+        val s = session
+        val folderTitle = pathNames.lastOrNull()?.takeIf { it.isNotBlank() }
+            ?: s?.title?.takeIf { it.isNotBlank() }
+            ?: NetdiskVideoCatalog.displayTitle(file.fname)
+        videoPreviewRequest = NetdiskVideoPreviewRequest(
+            shareId = s?.shareId?.ifBlank { "default" } ?: "default",
+            folderTitle = folderTitle,
+            platformName = platformName(),
+            playlist = playlist,
+            initialIndex = initialIndex
+        )
+    }
+
+    /** 从下载直链弹窗直接进入播放器：复用已取直链，并把云端临时目录清理权移交播放器 */
+    fun openVideoPreviewFromDialog(link: DownloadLink) {
+        if (!NetdiskVideoCatalog.isVideoFileName(link.filename)) return
+        val detail = uiState as? ResolveUiState.Detail
+        val folderFiles = detail?.files.orEmpty()
+        val matched = folderFiles.firstOrNull { it.fid == link.fid }
+            ?: ShareFile(
+                fid = link.fid,
+                fname = link.filename,
+                fsize = link.size,
+                isdir = false,
+                pdirFid = "",
+                fidToken = ""
+            )
+        val playlist = NetdiskVideoCatalog.buildPlaylist(folderFiles).ifEmpty { listOf(matched) }
+        val initialIndex = playlist.indexOfFirst { it.fid == matched.fid }.coerceAtLeast(0)
+        // 清空弹窗状态但不立即删临时目录，清理权转交给播放器
+        downloadLink = null
+        pendingAltLinks = emptyList()
+        viewModelScope.launch {
+            val preStream = buildResolvedStreamFromLink(matched, link)
+            val s = session
+            val folderTitle = pathNames.lastOrNull()?.takeIf { it.isNotBlank() }
+                ?: s?.title?.takeIf { it.isNotBlank() }
+                ?: NetdiskVideoCatalog.displayTitle(matched.fname)
+            videoPreviewRequest = NetdiskVideoPreviewRequest(
+                shareId = s?.shareId?.ifBlank { "default" } ?: "default",
+                folderTitle = folderTitle,
+                platformName = platformName(),
+                playlist = playlist,
+                initialIndex = initialIndex,
+                preResolvedFid = if (preStream != null) matched.fid else null,
+                preResolvedStream = preStream
+            )
+        }
+    }
+
+    fun dismissVideoPreview() {
+        videoPreviewRequest = null
+    }
+
+    /** 按单集实时解析网盘视频直链与请求头（供播放器切集/重试调用） */
+    suspend fun resolveVideoStream(file: ShareFile): Result<NetdiskResolvedVideoStream> {
+        if (currentPlatform == SharePlatform.GITHUB) {
+            val rawUrl = githubUrlForFid(file.fid)
+                ?: return Result.failure(IllegalStateException(AppStrings.get(R.string.rs_cannot_get_link)))
+            val prefix = mirrorPrefixProvider().trim()
+            val effectiveUrl = if (prefix.isNotEmpty() && !rawUrl.startsWith("https://api.github.com/")) {
+                UpdateChecker.mirrorUrl(rawUrl, prefix)
+            } else {
+                rawUrl
+            }
+            return Result.success(
+                NetdiskResolvedVideoStream(
+                    file = file,
+                    url = effectiveUrl,
+                    headers = emptyMap(),
+                    isHls = rawUrl.contains(".m3u8", ignoreCase = true)
+                )
+            )
+        }
+
+        val s = session ?: return Result.failure(IllegalStateException(AppStrings.get(R.string.rs_resolve_first)))
+        val credential = currentCredential().orEmpty()
+        val link: DownloadLink
+        val effectiveCredential: String
+        if (credential.isBlank()) {
+            if (!supportsGuestDownload()) {
+                return Result.failure(
+                    IllegalStateException(AppStrings.get(R.string.rs_login_required_download, platformName()))
+                )
+            }
+            link = currentRepo().getGuestShareDownloadLink(s, file).getOrElse {
+                return Result.failure(it)
+            }
+            effectiveCredential = ""
+        } else {
+            val quarkCred = when (currentPlatform) {
+                SharePlatform.QUARK -> accountRepository.getFreshCookie() ?: credential
+                SharePlatform.UC -> ucAccountRepository.getFreshCookie() ?: credential
+                else -> credential
+            }
+            link = resolveShareLink(currentRepo(), s, file, quarkCred).getOrElse {
+                return Result.failure(it)
+            }
+            effectiveCredential = effectiveDownloadCredential(credential)
+        }
+        val stream = buildResolvedStreamFromLink(file, link, credential, effectiveCredential)
+            ?: return Result.failure(IllegalStateException("当前链接暂不支持在线播放，请尝试下载到本地观看"))
+        return Result.success(stream)
+    }
+
+    /** 播放器内一键后台下载当前集：不打断播放、不强制切换 Tab */
+    fun downloadVideoInBackground(file: ShareFile) {
+        viewModelScope.launch {
+            if (currentPlatform == SharePlatform.GITHUB) {
+                val url = githubUrlForFid(file.fid) ?: return@launch
+                val prefix = mirrorPrefixProvider().trim()
+                val effectiveUrl = if (prefix.isNotEmpty() && !url.startsWith("https://api.github.com/")) {
+                    UpdateChecker.mirrorUrl(url, prefix)
+                } else {
+                    url
+                }
+                downloadManager.enqueue(
+                    url = effectiveUrl,
+                    fileName = file.fname,
+                    headers = emptyMap(),
+                    size = file.fsize,
+                    platform = DownloadPlatform.GENERIC
+                )
+                return@launch
+            }
+            val s = session ?: return@launch
+            val credential = currentCredential().orEmpty()
+            val linkResult = if (credential.isBlank()) {
+                if (!supportsGuestDownload()) {
+                    SnackbarController.show(AppStrings.get(R.string.rs_login_required_download, platformName()))
+                    return@launch
+                }
+                currentRepo().getGuestShareDownloadLink(s, file)
+            } else {
+                val quarkCred = when (currentPlatform) {
+                    SharePlatform.QUARK -> accountRepository.getFreshCookie() ?: credential
+                    SharePlatform.UC -> ucAccountRepository.getFreshCookie() ?: credential
+                    else -> credential
+                }
+                resolveShareLink(currentRepo(), s, file, quarkCred)
+            }
+            linkResult.onSuccess { link ->
+                enqueueDownload(link = link, credential = credential, fileName = file.fname)
+            }.onFailure { err ->
+                SnackbarController.show(err.message ?: AppStrings.get(R.string.rs_download_link_failed))
+            }
+        }
+    }
+
+    private suspend fun buildResolvedStreamFromLink(
+        file: ShareFile,
+        link: DownloadLink,
+        credentialOverride: String? = null,
+        effectiveCredentialOverride: String? = null
+    ): NetdiskResolvedVideoStream? {
+        val credential = credentialOverride ?: currentCredential().orEmpty()
+        val effectiveCredential = effectiveCredentialOverride ?: if (credential.isBlank()) "" else {
+            effectiveDownloadCredential(credential)
+        }
+        val guestCookie = link.guestCookie
+        val isGuestLink = guestCookie.isNotBlank()
+
+        var playUrl = link.downloadUrl
+        var headers = buildDownloadHeaders(currentPlatform, credential, effectiveCredential, link, guestCookie)
+
+        // 百度 P2P 模式下提取明文 CDN 候选地址供 ExoPlayer 直接流式播放
+        if (currentPlatform == SharePlatform.BAIDU && BaiduP2pSpec.isP2p(playUrl)) {
+            val cdnUrl = BaiduP2pSpec.decode(playUrl)?.cdnUrls?.firstOrNull { it.isNotBlank() }
+                ?: return null
+            playUrl = cdnUrl
+            headers = mapOf(
+                "Cookie" to credential,
+                "User-Agent" to BaiduConstants.UA_NETDISK
+            )
+        } else if (currentPlatform == SharePlatform.QUARK) {
+            playUrl = QuarkCdn.fastest(playUrl, if (isGuestLink) guestCookie else effectiveCredential)
+        }
+
+        val dirFid = link.cleanupDirFid
+        val cleanupRepo = currentRepo()
+        val cleanupAction: (suspend () -> Unit)? = if (dirFid != null && credential.isNotBlank()) {
+            { cleanupRepo.cleanupTempDir(dirFid, credential) }
+        } else {
+            null
+        }
+        return NetdiskResolvedVideoStream(
+            file = file,
+            url = playUrl,
+            headers = headers,
+            isHls = link.isHls || playUrl.contains(".m3u8", ignoreCase = true),
+            cleanupAction = cleanupAction
+        )
     }
 
     /**
